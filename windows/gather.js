@@ -80,7 +80,12 @@ function setupMenu() {
           type: 'radio',
           checked: key === current,
           click: () => setAudioBoostLevel(key)
-        }))
+        })),
+        { type: 'separator' },
+        {
+          label: 'Log Audio Status',
+          click: () => gatherWindow?.webContents.send('gather-audio-boost:log-status')
+        }
       ]
     },
     { role: 'windowMenu' }
@@ -142,6 +147,11 @@ function createGatherWindow() {
   gatherWindow = createAppWindow({ width: 1200, height: 800, preload: 'gather.js', partition: 'persist:gather', icon: ICON_PATH });
 
   setupPermissions(gatherWindow.webContents.session);
+
+  // Repeat the audio boost's page logs in the terminal
+  gatherWindow.webContents.on('console-message', (event) => {
+    if (event.message.startsWith('[Gather audio boost]')) console.log(event.message);
+  });
 
   gatherWindow.loadURL(GATHER_URL, { userAgent: USER_AGENT });
 

@@ -16,3 +16,9 @@ ipcRenderer.on('gather-audio-boost:set', (event, nextLevel) => {
     args: [nextLevel]
   });
 });
+
+ipcRenderer.on('gather-audio-boost:log-status', () => {
+  contextBridge.executeInMainWorld({
+    func: () => { window[Symbol.for('gather-audio-boost')]?.logStatus(); }
+  });
+});
