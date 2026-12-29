@@ -1,6 +1,6 @@
 {
   "name": "facebook-messenger-electron",
-  "version": "0.2.1",
+  "version": "1.0.1",
   "description": "Simple Electron wrappers for Facebook Messenger and Gather, built as two separate apps",
   "main": "apps/messenger.js",
   "scripts": {

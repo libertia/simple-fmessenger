@@ -14,6 +14,7 @@
     "windows/shared.js",
     "preload/gather.js",
     "preload/gather-audio-boost.js",
+    "preload/gather-alerts.js",
     "package.json",
     "build/gather.png"
   ],

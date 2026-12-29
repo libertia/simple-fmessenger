@@ -1,4 +1,4 @@
-const { app, desktopCapturer, ipcMain, Menu } = require('electron');
+const { app, desktopCapturer, ipcMain, Menu, Notification } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { iconPath, isUrlOnDomains, createAppWindow, focusWindow } = require('./shared');
@@ -6,7 +6,6 @@ const { iconPath, isUrlOnDomains, createAppWindow, focusWindow } = require('./sh
 const GATHER_URL = 'https://app.gather.town/app';
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 const GATHER_DOMAINS = ['gather.town'];
-// Web Notifications from Gather are shown by Electron as native desktop notifications
 const ALLOWED_PERMISSIONS = ['media', 'display-capture', 'notifications'];
 
 const ICON_PATH = iconPath('gather');
@@ -43,16 +42,57 @@ function getAudioBoostLevel() {
   return audioBoostLevel;
 }
 
-function setAudioBoostLevel(level) {
-  audioBoostLevel = level;
+function saveSettings(changes) {
   try {
-    fs.writeFileSync(settingsPath(), JSON.stringify({ ...readSettings(), audioBoost: level }, null, 2));
+    fs.writeFileSync(settingsPath(), JSON.stringify({ ...readSettings(), ...changes }, null, 2));
   } catch (err) {
     console.error('[Gather] Failed to save settings:', err);
   }
+}
+
+function sendToGather(channel, ...args) {
   if (gatherWindow && !gatherWindow.isDestroyed()) {
-    gatherWindow.webContents.send('gather-audio-boost:set', level);
+    gatherWindow.webContents.send(channel, ...args);
   }
+}
+
+function setAudioBoostLevel(level) {
+  audioBoostLevel = level;
+  saveSettings({ audioBoost: level });
+  sendToGather('gather-audio-boost:set', level);
+}
+
+function isAlertSoundOn() {
+  return readSettings().alertSound !== false;
+}
+
+function setAlertSound(enabled) {
+  saveSettings({ alertSound: enabled });
+  sendToGather('gather-alerts:set-sound', enabled);
+}
+
+// Shown notifications, kept so their click handlers aren't garbage collected
+const shownNotifications = new Set();
+
+function showAlert({ title, body }) {
+  if (!Notification.isSupported()) {
+    console.log('[Gather alerts] this system does not support notifications');
+    return;
+  }
+  // silent: the page plays the sound (see preload/gather-alerts.js)
+  const notification = new Notification({ title, body, icon: ICON_PATH, silent: true });
+  const release = () => shownNotifications.delete(notification);
+  shownNotifications.add(notification);
+  notification.on('click', () => {
+    release();
+    focusGatherWindow();
+  });
+  notification.on('close', release);
+  notification.on('failed', (event, error) => {
+    release();
+    console.log('[Gather alerts] notification failed:', error);
+  });
+  notification.show();
 }
 
 function registerGatherIpc() {
@@ -60,6 +100,12 @@ function registerGatherIpc() {
   ipcMain.on('gather-audio-boost:get', (event) => {
     event.returnValue = { level: getAudioBoostLevel(), presets: AUDIO_BOOST_PRESETS };
   });
+  ipcMain.removeAllListeners('gather-alerts:get-sound');
+  ipcMain.on('gather-alerts:get-sound', (event) => {
+    event.returnValue = isAlertSoundOn();
+  });
+  ipcMain.removeAllListeners('gather-alerts:notify');
+  ipcMain.on('gather-alerts:notify', (event, alert) => showAlert(alert));
 }
 
 function setupMenu() {
@@ -84,8 +130,15 @@ function setupMenu() {
         { type: 'separator' },
         {
           label: 'Log Audio Status',
-          click: () => gatherWindow?.webContents.send('gather-audio-boost:log-status')
+          click: () => sendToGather('gather-audio-boost:log-status')
         }
+      ]
+    },
+    {
+      label: 'Alerts',
+      submenu: [
+        { label: 'Play Sound', type: 'checkbox', checked: isAlertSoundOn(), click: (item) => setAlertSound(item.checked) },
+        { label: 'Send Test Alert', click: () => sendToGather('gather-alerts:test') }
       ]
     },
     { role: 'windowMenu' }
@@ -148,9 +201,9 @@ function createGatherWindow() {
 
   setupPermissions(gatherWindow.webContents.session);
 
-  // Repeat the audio boost's page logs in the terminal
+  // Repeat the page logs of our own preload scripts in the terminal
   gatherWindow.webContents.on('console-message', (event) => {
-    if (event.message.startsWith('[Gather audio boost]')) console.log(event.message);
+    if (/^\[Gather (audio boost|alerts)\]/.test(event.message)) console.log(event.message);
   });
 
   gatherWindow.loadURL(GATHER_URL, { userAgent: USER_AGENT });
